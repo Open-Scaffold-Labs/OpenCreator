@@ -6,13 +6,13 @@ Dale, November 30, 2026: "I'm a big data modeling guy. I'd like every one of our
 
 ## Scorecard
 
-**Overall grade: D.** All data is scoped only by an application-layer user_id filter with no row-level security, and the schema is created by boot-time code with no versioned migrations, so a single missed WHERE clause would expose another user's data and schema changes cannot be audited.
+**Overall grade: D.** See the known issues below; access-control detail is tracked in the private CTO scorecard because this repository is public.
 
 | Dimension | Score (0-4) | Evidence |
 |---|---|---|
 | Normalization | 3 | server/src/index.js: mostly clean 3NF-ish tables; brief JSONB and data_json JSONB are semi-structured; tags/deliverables are free TEXT; oc_channels stores OAuth tokens on the channel row; subscriber/view counts copied into oc_analytics_snapshots (intentional time series). |
 | FK integrity | 2 | index.js: all user_id/content_id/brand_id/deal_id/series_id columns have REFERENCES, but only oc_tasks.content_id specifies ON DELETE (CASCADE); all others default to NO ACTION. No indexes on any FK column (index_count 0). oc_content.youtube_video_id, oc_channels.channel_id (YouTube external ids) and oc_analytics_snapshots.top_video_id are plain strings without FK. No check that brand_id/content_id belong to the same user. |
-| Tenant isolation / RLS | 2 | Tenant key is oc_users.id via user_id on 15 business tables (oc_users itself is the root); no org/tenant concept, no RLS or policies. Isolation is app-layer only: routes filter WHERE user_id = $n (e.g. server/src/routes/content.js:57,94,114). nightlySync in index.js reads all channels unscoped (by design). |
+| Tenant isolation / RLS | 2 | Access-control finding: tracked in the private CTO scorecard (this repository is public). |
 | Naming consistency | 3 | snake_case, oc_ prefix, plural table names, *_at / *_date suffixes mostly consistent. Exceptions: oc_users.passwordHash is quoted camelCase; mix of *_date and *_at; amount vs *_price. |
 | Shared entities from @openscaffold modules | 1 | Only the website builder comes from openscaffold-core (optional, absent in standalone). Users, brands/contacts, calendar events, team members/rates, expenses/revenue/deals are all local per-app tables; no shared party, tenant, calendar, timesheet or ledger. Own oc_users instead of the shared users table described in CLAUDE.md. |
 | Money in integer cents | 1 | All money is DECIMAL(12,2) dollars: oc_revenue.amount, oc_expenses.amount, oc_deals.amount, oc_team_members.rate_amount, oc_equipment.purchase_price/current_value, oc_analytics_snapshots.revenue_estimate. No *_cents columns. currency is VARCHAR(10) per row. |
@@ -614,14 +614,13 @@ Unique: username; email
 
 ## Known issues
 
-- **high** — Tenant isolation is application-layer only (`WHERE user_id = $n` in `server/src/routes/*.js`), with no RLS and no org/tenant concept; one missed filter exposes another user's data. Nothing checks that linked brand/content ids belong to the same user.
-- **high** — All money is `DECIMAL(12,2)` dollars (`server/src/index.js`: revenue, expenses, deals, team rates, equipment, revenue_estimate), not integer cents.
-- **high** — The schema lives in boot-time DDL in `server/src/index.js` (`CREATE TABLE IF NOT EXISTS` plus ad hoc `ALTER TABLE`). There are no versioned migrations or runner, and a failed init still starts the server.
-- **medium** — Foreign keys have no deliberate `ON DELETE` (only `oc_tasks.content_id` cascades) and no indexes on FK or `user_id` columns (`server/src/index.js`).
-- **medium** — Audit columns are incomplete: `updated_at` on 5 of 17 tables, no `created_by`, no audit log (`server/src/index.js`).
-- **medium** — Users, brands, calendar, finance and team are local copies; only the website builder comes from openscaffold-core, and it is optional (`server/src/index.js`).
-- **low** — `oc_users."passwordHash"` is camelCase, and OAuth tokens sit on `oc_channels` (`server/src/index.js`).
-- Parser caveats: the ERD is generated from the runtime DDL in `server/src/index.js`; there is no SQL migration or SQLite mirror. Website-builder tables from openscaffold-core are not in this repo and are excluded from the 17-table count.
+- **high**: Access-control finding: tracked in the private CTO scorecard (this repository is public).
+- **high**: Move money to integer cents (BIGINT *_cents) and migrate the DECIMAL(12,2) dollar columns with a backfill; update finance/deals/team/equipment routes and client pages. (`server/src/index.js; server/src/routes/finance.js`)
+- **high**: Replace runtime DDL with numbered SQL migrations plus a schema_migrations table and a runner; stop starting the server when schema init fails. (`server/src/index.js initializeDatabase() and final .catch`)
+- **medium**: Add explicit ON DELETE behavior (CASCADE for owned children, SET NULL for optional links) and indexes on every FK and user_id column; enforce that linked brand/content/channel rows belong to the same user. (`server/src/index.js`)
+- **medium**: Add updated_at (with trigger) and created_by to all business tables, and add an append-only audit log for finance and deal changes. (`server/src/index.js`)
+- **medium**: Access-control finding: tracked in the private CTO scorecard (this repository is public).
+- **low**: Access-control finding: tracked in the private CTO scorecard (this repository is public).
 
 Fixes that change the schema are migrations. On a production app each one needs Dale's yes before it is written or applied (STD-41 / STD-56).
 
